@@ -120,7 +120,7 @@ jobs:
           echo "  HEAD = $(git -C "$U" rev-parse HEAD)"
 
       # ---- 可选本地补丁：放行擦除带坏块标记的块 ----
-      - name: Apply SNAND allow-bad-erase patch
+      - name: Apply SNAND nand_unbad patch (plan B)
         if: ${{ inputs.allow_bad_erase }}
         shell: bash
         run: |
@@ -129,8 +129,8 @@ jobs:
           F="$U/drivers/mtd/nand/raw/cortina_spi_nand/cortina_spi_nand_base.c"
           [ -f "$F" ] || { echo "::error::上游缺 $F"; exit 1; }
           python3 "$GITHUB_WORKSPACE/uboot/tools/apply_snand_patch.py" "$F"
-          grep -q 'LOCAL PATCH' "$F" || { echo "::error::补丁未生效"; exit 1; }
-          echo "  OK   allow_bad_erase 补丁已应用"
+          grep -q 'do_nand_unbad' "$F" || { echo "::error::补丁未生效"; exit 1; }
+          echo "  OK   nand_unbad 命令已注入（方案B）"
 
       # ---- 板级 profile：stock 摘要来自上游 board json，灯表/标签按板映射 ----
       - name: Resolve board profile
