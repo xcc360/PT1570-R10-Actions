@@ -44,6 +44,11 @@ on:
         required: false
         type: boolean
         default: false
+      allow_bad_erase:
+        description: '本地补丁：放行擦除带坏块标记的块（用于清除误标坏块）；默认关闭'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -113,6 +118,19 @@ jobs:
           git -C "$U" checkout -q FETCH_HEAD
           echo "UBOOT_DIR=$U" >> "$GITHUB_ENV"
           echo "  HEAD = $(git -C "$U" rev-parse HEAD)"
+
+      # ---- 可选本地补丁：放行擦除带坏块标记的块 ----
+      - name: Apply SNAND allow-bad-erase patch
+        if: ${{ inputs.allow_bad_erase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          U="$RUNNER_TEMP/uboot"
+          F="$U/drivers/mtd/nand/raw/cortina_spi_nand/cortina_spi_nand_base.c"
+          [ -f "$F" ] || { echo "::error::上游缺 $F"; exit 1; }
+          python3 "$GITHUB_WORKSPACE/uboot/tools/apply_snand_patch.py" "$F"
+          grep -q 'LOCAL PATCH' "$F" || { echo "::error::补丁未生效"; exit 1; }
+          echo "  OK   allow_bad_erase 补丁已应用"
 
       # ---- 板级 profile：stock 摘要来自上游 board json，灯表/标签按板映射 ----
       - name: Resolve board profile
