@@ -45,7 +45,7 @@ on:
         type: boolean
         default: false
       allow_bad_erase:
-        description: '本地补丁：放行擦除带坏块标记的块（用于清除误标坏块）；默认关闭'
+        description: '方案A：删除 spi_nand_erase() 的坏块拦截，让 nand erase/scrub 可以擦带标记的块；默认关闭'
         required: false
         type: boolean
         default: false
@@ -120,7 +120,7 @@ jobs:
           echo "  HEAD = $(git -C "$U" rev-parse HEAD)"
 
       # ---- 可选本地补丁：放行擦除带坏块标记的块 ----
-      - name: Apply SNAND nand_unbad patch (plan B)
+      - name: Apply SNAND allow-bad-erase patch (plan A)
         if: ${{ inputs.allow_bad_erase }}
         shell: bash
         run: |
@@ -129,8 +129,11 @@ jobs:
           F="$U/drivers/mtd/nand/raw/cortina_spi_nand/cortina_spi_nand_base.c"
           [ -f "$F" ] || { echo "::error::上游缺 $F"; exit 1; }
           python3 "$GITHUB_WORKSPACE/uboot/tools/apply_snand_patch.py" "$F"
-          grep -q 'do_nand_unbad' "$F" || { echo "::error::补丁未生效"; exit 1; }
-          echo "  OK   nand_unbad 命令已注入（方案B）"
+          grep -q 'LOCAL PATCH A' "$F" || { echo "::error::补丁未生效"; exit 1; }
+          if grep -q 'attempt to erase a bad block' "$F"; then
+            echo "::error::spi_nand_erase() 的坏块拦截仍然存在"; exit 1
+          fi
+          echo "  OK   spi_nand_erase() 坏块拦截已移除（方案A）"
 
       # ---- 板级 profile：stock 摘要来自上游 board json，灯表/标签按板映射 ----
       - name: Resolve board profile
