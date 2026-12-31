@@ -67,7 +67,7 @@ jobs:
       build_ts: ${{ steps.ts.outputs.build_ts }}
     steps:
       - name: Checkout build assets
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -109,7 +109,7 @@ jobs:
 
     steps:
       - name: Checkout build assets
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -224,7 +224,7 @@ jobs:
 
       - name: Upload config (test_only)
         if: ${{ inputs.test_only }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT_PREFIX }}-config-${{ github.run_number }}
           path: Config-final.txt
@@ -279,7 +279,7 @@ jobs:
 
       - name: Upload firmware
         if: ${{ !inputs.test_only }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT_PREFIX }}
           path: artifact/*.itb
@@ -288,7 +288,7 @@ jobs:
 
       - name: Upload build log (always)
         if: ${{ always() }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT_PREFIX }}-build-log-${{ github.run_number }}
           path: build.log

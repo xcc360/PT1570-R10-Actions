@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install aarch64 cross toolchain
         run: |
@@ -30,7 +30,7 @@ jobs:
           sha256sum regtool
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: regtool-${{ github.run_number }}
           path: regtool
