@@ -216,11 +216,19 @@ jobs:
       - name: Prepare restored cache for incremental build
         # Must run AFTER feeds/board injection/defconfig: age fresh files' mtimes,
         # then refresh cached stamps so make sees an up-to-date toolchain.
+        # BUILD_CACHE_HIT is consumed by wb-cache.sh prepare's toolchain-fingerprint
+        # guard: a marker-less (legacy) toolchain cache is only adopted on an exact
+        # key hit; a restore-keys fallback with a stale fingerprint is dropped.
+        env:
+          BOARD: ${{ matrix.board }}
+          BUILD_CACHE_HIT: ${{ steps.restore_build_cache.outputs.cache-hit }}
+          CCACHE_HIT: ${{ steps.restore_ccache.outputs.cache-hit }}
+          DL_CACHE_HIT: ${{ steps.restore_dl.outputs.cache-hit }}
         run: |
-          BOARD="$BOARD" bash "$GITHUB_WORKSPACE/scripts/wb-cache.sh" prepare "$BUILD_ROOT"
-          echo "build_cache_hit=${{ steps.restore_build_cache.outputs.cache-hit }}"
-          echo "ccache_hit=${{ steps.restore_ccache.outputs.cache-hit }}"
-          echo "dl_cache_hit=${{ steps.restore_dl.outputs.cache-hit }}"
+          bash "$GITHUB_WORKSPACE/scripts/wb-cache.sh" prepare "$BUILD_ROOT"
+          echo "build_cache_hit=$BUILD_CACHE_HIT"
+          echo "ccache_hit=$CCACHE_HIT"
+          echo "dl_cache_hit=$DL_CACHE_HIT"
 
       - name: Upload config (test_only)
         if: ${{ inputs.test_only }}

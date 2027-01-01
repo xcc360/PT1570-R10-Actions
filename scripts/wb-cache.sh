@@ -4,7 +4,7 @@
 # 工具链、host 工具与 ccache 内容完全一致。
 # Usage:
 #   VARIANT_NAME=openwrt-xxmesh bash scripts/wb-cache.sh key ROOT
-#   bash scripts/wb-cache.sh prepare ROOT
+#   VARIANT_NAME=openwrt-xxmesh bash scripts/wb-cache.sh prepare ROOT
 #   bash scripts/wb-cache.sh jobs ROOT
 #   bash scripts/wb-cache.sh check-packages ROOT PROFILE
 #   bash scripts/wb-cache.sh stats ROOT
@@ -25,14 +25,12 @@ slug() {
   printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-' | sed 's/-*$//'
 }
 
-case "$CMD" in
-  key)
-    : "${VARIANT_NAME:?VARIANT_NAME required}"
-    V=$(slug "$VARIANT_NAME")
-    # 工具链指纹只取决定 toolchain / host 工具的上游文件 + 变体名。
-    # 上游新增 wifi/patch 时工具链不变，build 与 ccache 缓存可跨 HEAD 命中；
-    # 仅 GCC/binutils/musl/kernel-headers 或变体变更时才重建工具链。
-    T=$(python3 - "$ROOT" "$VARIANT_NAME" <<'PY'
+# 工具链指纹：只取决定 toolchain / host 工具的上游文件 + 变体名。
+# 上游新增 wifi/patch 时工具链不变，build 与 ccache 缓存可跨 HEAD 命中；
+# 仅 GCC/binutils/musl/kernel-headers 或变体变更时才重建工具链。
+# key 用它生成缓存键，prepare 用它校验恢复到的工具链缓存是否与当前源码匹配。
+toolchain_fingerprint() {
+  python3 - "$1" "$2" <<'PY'
 import hashlib, os, sys
 root, variant = sys.argv[1], sys.argv[2]
 files = [
@@ -58,7 +56,27 @@ if not found:
     h.update(os.environ.get('SOURCE_HASH', 'unknown').encode())
 print(h.hexdigest()[:12])
 PY
-)
+}
+
+# 是否已有（恢复出来的）工具链 build/staging 目录；用显式循环而非 compgen，
+# 避免不同 bash/平台下 glob 行为差异。
+have_toolchain_dirs() {
+  local d
+  for d in "$ROOT"/build_dir/toolchain-* "$ROOT"/staging_dir/toolchain-*; do
+    [ -d "$d" ] && return 0
+  done
+  return 1
+}
+
+# 指纹标记写在 build_dir/stamp（已在 build 缓存路径列表内），随缓存一起保存/恢复。
+TC_FP_MARKER_REL="build_dir/stamp/.wb-toolchain-fp"
+
+case "$CMD" in
+  key)
+    : "${VARIANT_NAME:?VARIANT_NAME required}"
+    V=$(slug "$VARIANT_NAME")
+    T=$(toolchain_fingerprint "$ROOT" "$VARIANT_NAME")
+    emit FP "$T"
     # build 缓存键确定性（不带 run_id）：同指纹只存一份，命中即不再重复上传。
     emit KEY "wb-${V}-build-${T}"
     emit PREFIX "wb-${V}-build-"
@@ -120,6 +138,34 @@ PY
     ;;
 
   prepare)
+    : "${VARIANT_NAME:?VARIANT_NAME required}"
+    # 指纹护栏：actions/cache 的 restore-keys 前缀回退可能拿到「旧工具链指纹」
+    # 的 build 缓存；prepare 刷新 stamps 后 make 会认为工具链已是最新而跳过重建，
+    # 造成 gcc/binutils/musl/kernel-headers 与源码不匹配。用随缓存保存的指纹
+    # 标记校验，不匹配就整块丢弃 toolchain build/staging，让 make 从 dl 重建。
+    TC_FP=$(toolchain_fingerprint "$ROOT" "$VARIANT_NAME")
+    TC_MARK="$ROOT/$TC_FP_MARKER_REL"
+    if have_toolchain_dirs; then
+      if [ -f "$TC_MARK" ]; then
+        OLD_FP=$(head -n1 "$TC_MARK" 2>/dev/null | tr -d '[:space:]')
+        if [ -n "$OLD_FP" ] && [ "$OLD_FP" != "$TC_FP" ]; then
+          echo "  WARNING: toolchain cache fingerprint mismatch (cached=$OLD_FP current=$TC_FP); dropping toolchain and rebuilding"
+          rm -rf "$ROOT"/build_dir/toolchain-* "$ROOT"/staging_dir/toolchain-*
+        else
+          echo "  toolchain cache fingerprint OK ($TC_FP)"
+        fi
+      elif [ "${BUILD_CACHE_HIT:-}" = "true" ]; then
+        # 护栏上线前保存的旧缓存没有标记：仅当本次是「精确键命中」（key 由当前指纹
+        # 算出、与缓存保存时一致）才可沿用；前缀回退命中的无标记旧缓存不可信，丢弃。
+        echo "  NOTE: toolchain cache has no fingerprint marker (legacy cache) but exact-key hit; adopting $TC_FP"
+      else
+        echo "  WARNING: toolchain cache has no fingerprint marker and restore was not an exact-key hit (BUILD_CACHE_HIT=${BUILD_CACHE_HIT:-unset}); dropping toolchain and rebuilding"
+        rm -rf "$ROOT"/build_dir/toolchain-* "$ROOT"/staging_dir/toolchain-*
+      fi
+    fi
+    mkdir -p "$(dirname "$TC_MARK")"
+    printf '%s\n' "$TC_FP" > "$TC_MARK"
+
     # actions/cache restores files only. Freshly checked-out source has "now"
     # mtimes while cached OpenWrt stamps are older, so make rebuilds the
     # toolchain even on a cache hit. Age source mtimes, then refresh stamps.
@@ -149,8 +195,7 @@ PY
       [ "$hdr" -eq 1 ] && [ "$binok" -eq 1 ] && TC_OK=1
     done
     if [ "$TC_OK" -eq 0 ]; then
-      if compgen -G "$ROOT/build_dir/toolchain-*" >/dev/null \
-         || compgen -G "$ROOT/staging_dir/toolchain-*" >/dev/null; then
+      if have_toolchain_dirs; then
         echo "  WARNING: cached toolchain incomplete (no musl headers / gcc); rebuilding toolchain"
       fi
       # Removing only stamps is not enough: the cached gcc source tree is

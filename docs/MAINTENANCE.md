@@ -45,12 +45,13 @@ core 的执行阶段（对应 P3TERX 的顺序）：
 2. `Resolve variant and board parameters` → `scripts/ci-resolve-params.sh`
 3. `Free disk space` → `Install build dependencies` → `Clone upstream source and verify baseline`（`scripts/$VARIANT_CLONE_SH` + `scripts/wf-verify-source.sh`）
 4. 恢复缓存（toolchain / ccache / dl，键由 `scripts/wb-cache.sh key` 按工具链定义文件指纹生成；`dl` 全仓共享，构建结束后 `scripts/wb-cache.sh prune` 清理超额旧缓存）
+   - `wb-cache.sh prepare` 含**指纹护栏**：build 缓存里存有 `build_dir/stamp/.wb-toolchain-fp`，恢复后与当前源码指纹比对，不一致（例如 `restore-keys` 前缀回退拿到旧指纹工具链）就整块丢弃 `build_dir/toolchain-*` + `staging_dir/toolchain-*`，让 make 从 dl 重建；无标记的旧缓存只有「精确键命中」（workflow 传入 `BUILD_CACHE_HIT=true`）才沿用，前缀回退命中的无标记缓存一律丢弃。
 5. `Load custom feeds (before update)` → `scripts/wf-feeds-update.sh`（调用 `diy-part1.sh` + `feeds update -a`，保留失败诊断 trap）
 6. `Install feeds and apply feed fixes` → `scripts/wf-feeds.sh`（`feeds install -a` + 校验与修复）
 7. `Load custom configuration (diy-part2.sh)` → `scripts/diy-part2.sh`（`board-apply.sh` + `apply-common-system.sh` + xxmesh 注入）
 8. `Configure` → `scripts/wf-configure.sh`
 9. `Verify board assets` → `scripts/board-verify.sh` + `scripts/wb-cache.sh check-packages`
-10. `Prepare restored cache` → `Upload config (test_only)` → `Build toolchain` → `Build firmware and verify image`（`scripts/wf-build-firmware.sh`）
+10. `Prepare restored cache`（`wb-cache.sh prepare`：时间戳老化 + info.mk 同步 + 工具链指纹护栏）→ `Upload config (test_only)` → `Build toolchain` → `Build firmware and verify image`（`scripts/wf-build-firmware.sh`）
 11. 上传产物与日志、保存缓存（`Save toolchain` 仅在未命中确定性键且工具链成功时保存；`Save ccache` 仅在固件构建成功时保存；`Prune stale caches` 每变体仅留 1 份 build/ccache）→ 生成并发布 Release（`wf-release-body.sh` → `Publish release` → `wf-release-ensure.sh` 草稿自愈 → `wf-release-cleanup.sh` 自动清理同家族旧 Release/tag）
 
 `ci-lint.yml` 与 `.github/dependabot.yml`（weekly 检查 GitHub Actions 大版本）构成仓库级护栏；`LICENSE` 为 MIT（仅覆盖本仓库自身资产）。U-Boot workflow 复用同一套发布自愈/清理脚本（`RELEASE_TAG` + `RELEASE_ASSET_DIR` 模式），标签为 `<TAG_BASE>-<YYYYMMDD-HHMM>`，与固件一致按家族清理旧版。

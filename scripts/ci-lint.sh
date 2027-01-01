@@ -173,6 +173,32 @@ else
   err "wireless.tpl lost @WIFI_TAG@ placeholder"
 fi
 
+echo "STEP: toolchain cache fingerprint guard self-test"
+tmp=$(mktemp -d)
+mkdir -p "$tmp/build_dir/toolchain-gcc-musl" "$tmp/staging_dir/toolchain-gcc-musl/bin" \
+         "$tmp/staging_dir/toolchain-gcc-musl/a64/include" "$tmp/build_dir/stamp" "$tmp/toolchain/gcc"
+touch "$tmp/staging_dir/toolchain-gcc-musl/a64/include/stdio.h"
+: > "$tmp/staging_dir/toolchain-gcc-musl/bin/a64-gcc"
+printf 'v1\n' > "$tmp/toolchain/gcc/common.mk"
+if BUILD_CACHE_HIT=true VARIANT_NAME=lint-xx bash scripts/wb-cache.sh prepare "$tmp" >/dev/null 2>&1 \
+   && [ -f "$tmp/build_dir/stamp/.wb-toolchain-fp" ] \
+   && ls -d "$tmp"/staging_dir/toolchain-* >/dev/null 2>&1; then
+  ok "prepare writes fingerprint marker and adopts exact-hit legacy toolchain"
+else
+  err "prepare fingerprint marker / legacy exact-hit adoption failed"
+fi
+printf 'v2\n' > "$tmp/toolchain/gcc/common.mk"
+if BUILD_CACHE_HIT=true VARIANT_NAME=lint-xx bash scripts/wb-cache.sh prepare "$tmp" >/dev/null 2>&1; then
+  if ls -d "$tmp"/staging_dir/toolchain-* >/dev/null 2>&1; then
+    err "prepare kept stale toolchain after fingerprint change"
+  else
+    ok "prepare drops stale toolchain on fingerprint mismatch"
+  fi
+else
+  err "prepare failed during fingerprint mismatch test"
+fi
+rm -rf "$tmp"
+
 echo "=========================================="
 if [ "$fail" -ne 0 ]; then
   echo "CI-LINT FAILED"
