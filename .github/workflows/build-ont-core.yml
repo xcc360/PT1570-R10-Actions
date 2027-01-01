@@ -145,6 +145,7 @@ jobs:
       - name: Compute build cache keys
         id: cachekeys
         env:
+          BOARD: ${{ matrix.board }}
           VARIANT_NAME: ${{ env.VARIANT_NAME }}
           SOURCE_HASH: ${{ env.SOURCE_HASH }}
           ASSET_HASH: ${{ env.ASSET_HASH }}
@@ -177,6 +178,8 @@ jobs:
           restore-keys: |
             ${{ steps.cachekeys.outputs.CCACHE_PREFIX }}
 
+      # dl 快照不再按周换键：主键是本次尝试的唯一键（必然未命中），
+      # 通过 restore-keys 前缀始终取全仓最新的 wb-dl-* 快照，不存在跨周回退窗口。
       - name: Restore dl cache
         id: restore_dl
         uses: actions/cache/restore@v6
@@ -185,6 +188,13 @@ jobs:
           key: ${{ steps.cachekeys.outputs.DL_KEY }}
           restore-keys: |
             ${{ steps.cachekeys.outputs.DL_PREFIX }}
+
+      # 记录恢复后的 dl 清单；构建结束由 Compare dl manifest 判定是否有新增下载，
+      # 有新增才另存新快照（Save dl cache），没有则跳过上传。
+      - name: Record restored dl manifest
+        id: dl_before
+        if: ${{ !inputs.test_only }}
+        run: bash "$GITHUB_WORKSPACE/scripts/wb-cache.sh" dl-manifest "$BUILD_ROOT" before
 
       - name: Load custom feeds (before update)
         working-directory: ${{ env.BUILD_ROOT }}
@@ -224,11 +234,12 @@ jobs:
           BUILD_CACHE_HIT: ${{ steps.restore_build_cache.outputs.cache-hit }}
           CCACHE_HIT: ${{ steps.restore_ccache.outputs.cache-hit }}
           DL_CACHE_HIT: ${{ steps.restore_dl.outputs.cache-hit }}
+          DL_MATCHED_KEY: ${{ steps.restore_dl.outputs.cache-matched-key }}
         run: |
           bash "$GITHUB_WORKSPACE/scripts/wb-cache.sh" prepare "$BUILD_ROOT"
           echo "build_cache_hit=$BUILD_CACHE_HIT"
           echo "ccache_hit=$CCACHE_HIT"
-          echo "dl_cache_hit=$DL_CACHE_HIT"
+          echo "dl_restored_from=${DL_MATCHED_KEY:-none} (exact_hit=${DL_CACHE_HIT:-false})"
 
       - name: Upload config (test_only)
         if: ${{ inputs.test_only }}
@@ -314,8 +325,13 @@ jobs:
           path: /mnt/build_wrt/.ccache
           key: ${{ steps.cachekeys.outputs.CCACHE_KEY }}-${{ github.run_id }}
 
+      - name: Compare dl manifest
+        id: dl_after
+        if: ${{ !cancelled() && !inputs.test_only }}
+        run: bash "$GITHUB_WORKSPACE/scripts/wb-cache.sh" dl-manifest "$BUILD_ROOT" after
+
       - name: Save dl cache
-        if: ${{ !cancelled() && !inputs.test_only && steps.restore_dl.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && !inputs.test_only && steps.dl_after.outputs.dl_changed == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: /mnt/build_wrt/dl

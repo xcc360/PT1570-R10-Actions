@@ -233,6 +233,30 @@ if BUILD_CACHE_HIT=true VARIANT_NAME=lint-xx bash scripts/wb-cache.sh prepare "$
 else
   err "prepare failed during fingerprint mismatch test"
 fi
+echo "STEP: dl snapshot key / manifest self-test"
+# 缓存键不含周期（无按周回滚）：恢复/保存主键为「本次运行-尝试-板型」唯一键，前缀固定 wb-dl-。
+KOUT=$(BOARD=pt1570-r10 VARIANT_NAME=lint-xx GITHUB_RUN_ID=12345 GITHUB_RUN_ATTEMPT=1 \
+       bash scripts/wb-cache.sh key "$tmp" 2>/dev/null)
+DLK=$(printf '%s\n' "$KOUT" | sed -n 's/^DL_KEY=//p')
+DLP=$(printf '%s\n' "$KOUT" | sed -n 's/^DL_PREFIX=//p')
+if [ "$DLK" = "wb-dl-12345-a1-pt1570-r10" ] && [ "$DLP" = "wb-dl-" ]; then
+  ok "dl cache key is per-attempt unique under stable prefix (no weekly rollover)"
+else
+  err "unexpected dl cache key/prefix: key=[$DLK] prefix=[$DLP]"
+fi
+# manifest：无新增 → dl_changed=false；出现新下载文件 → dl_changed=true。
+mkdir -p "$tmp/dl"
+rm -f "$tmp/dl"/* 2>/dev/null || true
+D_BEFORE=$(bash scripts/wb-cache.sh dl-manifest "$tmp" before)
+D_SAME=$(bash scripts/wb-cache.sh dl-manifest "$tmp" after)
+printf 'pkg' > "$tmp/dl/new-pkg-1.0.tar.xz"
+D_CHANGED=$(bash scripts/wb-cache.sh dl-manifest "$tmp" after)
+if printf '%s' "$D_SAME" | grep -q '^dl_changed=false$' \
+   && printf '%s' "$D_CHANGED" | grep -q '^dl_changed=true$'; then
+  ok "dl manifest reports change only when new downloads appear"
+else
+  err "dl manifest change detection wrong: same=[$D_SAME] changed=[$D_CHANGED]"
+fi
 rm -rf "$tmp"
 
 echo "=========================================="

@@ -83,9 +83,15 @@ case "$CMD" in
     # ccache 每轮增长，保存键带 run_id，靠 prune 每变体只留最新一份。
     emit CCACHE_KEY "wb-${V}-ccache-${T}"
     emit CCACHE_PREFIX "wb-${V}-ccache-"
-    WEEK=$(date -u +%Y%W)
-    # 两线两板 dl 内容完全一致，全仓共享一份，避免重复占用 10 GiB 缓存配额
-    emit DL_KEY "wb-dl-${WEEK}"
+    # dl 快照不再按周换键（跨周回退会拿到缺包的旧快照，make 现场下载新包使其
+    # mtime 新于刷新后的 .prepared 戳记，进而重跑非幂等的 Host/Prepare）。
+    # 恢复端主键用「本次尝试」唯一键（必然未命中）+ wb-dl- 前缀，始终取全仓
+    # 最新快照；构建后仅当 dl 清单有变化（下载了新包）才用同一唯一键另存一份，
+    # 由 prune 只留 1 份。两线两板 dl 内容一致，全仓共享一份。
+    RUN_ID="${GITHUB_RUN_ID:-0}"
+    RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}"
+    BOARD_KEY=$(slug "${BOARD:-$VARIANT_NAME}")
+    emit DL_KEY "wb-dl-${RUN_ID}-a${RUN_ATTEMPT}-${BOARD_KEY}"
     emit DL_PREFIX "wb-dl-"
     ;;
 
@@ -314,6 +320,34 @@ PY
     mkdir -p "$ROOT/tmp" "$ROOT/.ccache"
     echo 1 > "$ROOT/tmp/.build"
     echo "cache prepared: source mtimes aged, toolchain info.mk synced, cached stamps refreshed"
+    ;;
+
+  dl-manifest)
+    # 记录 / 比较 dl 目录清单（相对路径 + 大小），用于判断本次构建是否下载了
+    # 新包：before 记到 $ROOT/.dl-manifest-before；after 与它比较并输出 dl_changed。
+    # 用法：wb-cache.sh dl-manifest ROOT before|after
+    MODE="${1:-before}"
+    MAN="$ROOT/.dl-manifest-before"
+    LIST=""
+    if [ -d "$ROOT/dl" ]; then
+      LIST=$(find "$ROOT/dl" -type f ! -name '.*' ! -name '*.tmp' -printf '%P %s\n' 2>/dev/null | LC_ALL=C sort || true)
+    fi
+    COUNT=0
+    if [ -n "$LIST" ]; then COUNT=$(printf '%s\n' "$LIST" | wc -l); fi
+    HASH=$(printf '%s\n' "$LIST" | sha256sum | awk '{print $1}')
+    if [ "$MODE" = before ]; then
+      printf '%s\n' "$HASH" > "$MAN"
+      echo "dl manifest before build: ${HASH:0:16} ($COUNT files)"
+      emit dl_manifest "$HASH"
+    else
+      PREV=$(head -n1 "$MAN" 2>/dev/null || echo none)
+      CHANGED=false
+      [ "$HASH" != "$PREV" ] && CHANGED=true
+      echo "dl manifest after build: ${HASH:0:16} ($COUNT files); restored=$PREV changed=$CHANGED"
+      emit dl_changed "$CHANGED"
+      emit dl_manifest "$HASH"
+      rm -f "$MAN"
+    fi
     ;;
 
   jobs)
