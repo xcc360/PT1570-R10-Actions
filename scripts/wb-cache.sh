@@ -180,6 +180,15 @@ PY
          -path "$ROOT/tmp" -prune -o \
          -type f -exec touch -d "$OLD" {} + 2>/dev/null || true
 
+    # Downloaded tarballs are prerequisites of the prepare stamps
+    # (include/download.mk: $(HOST_STAMP_PREPARED): $(DL_DIR)/$(PKG_SOURCE)),
+    # so a restored dl file whose archived mtime is newer than the refreshed
+    # stamp (or same-second tie) would make make re-run Host/Prepare. Age dl
+    # files too so they always predate the stamps refreshed at the end.
+    for dlf in "$ROOT"/dl/*; do
+      if [ -f "$dlf" ]; then touch -d "$OLD" "$dlf" 2>/dev/null || true; fi
+    done
+
     # FIX 2026-12-03 run#64: a cache saved by a failed run can carry toolchain
     # stamps but no musl headers, so make skips header install and libgcc dies
     # with "stdio.h: No such file or directory". Drop toolchain cache when
@@ -202,6 +211,37 @@ PY
       # already patched, so re-running patch would fail. Drop the whole
       # toolchain build/staging dirs and let make rebuild from pristine dl/.
       rm -rf "$ROOT"/build_dir/toolchain-* "$ROOT"/staging_dir/toolchain-*
+    fi
+
+    # FIX 2027-01-01 (run 53082996849): Host/Prepare stamps depend on their
+    # downloaded source archive (include/download.mk DOWNLOAD_RDEP:
+    # $(HOST_STAMP_PREPARED): $(DL_DIR)/$(PKG_SOURCE)). If the gcc tarball is
+    # missing from dl/ while a cached toolchain exists, make downloads it
+    # during the build -> its mtime is newer than the refreshed .prepared
+    # stamp -> make re-runs gcc Host/Prepare on the already-patched shared
+    # gcc-<ver> source tree (rm -rf only removes gcc-<ver>-initial, unpack
+    # overlays the shared tree, patch-added files remain -> "already exists"
+    # / hunk FAILED). Only trust the toolchain cache when the configured gcc
+    # tarball is already in dl/; otherwise drop the toolchain dirs so make
+    # rebuilds from a pristine source tree.
+    if have_toolchain_dirs; then
+      GCC_SRC_OK=0
+      GCCV_PRE=""
+      if [ -f "$ROOT/.config" ]; then
+        GCCV_PRE=$(sed -n 's/^CONFIG_GCC_VERSION="\([^"]*\)".*/\1/p' "$ROOT/.config" | head -n1)
+      fi
+      if [ -n "$GCCV_PRE" ]; then
+        GCC_PKG_VER="${GCCV_PRE%%+*}"
+        [ -s "$ROOT/dl/gcc-$GCC_PKG_VER.tar.xz" ] && GCC_SRC_OK=1
+      else
+        for gf in "$ROOT"/dl/gcc-*.tar.xz; do
+          [ -s "$gf" ] && GCC_SRC_OK=1 && break
+        done
+      fi
+      if [ "$GCC_SRC_OK" -eq 0 ]; then
+        echo "  WARNING: cached toolchain present but gcc source tarball missing from dl/; dropping toolchain cache so it rebuilds from a clean unpack"
+        rm -rf "$ROOT"/build_dir/toolchain-* "$ROOT"/staging_dir/toolchain-*
+      fi
     fi
 
     # FIX 2026-11-26: a restored toolchain cache carries the pristine
@@ -234,6 +274,42 @@ PY
                     -o -name '.prepared' -o -name '.configured' \
                     -o -name '.compiled' -o -name '.installed' \) \
          -exec touch {} + 2>/dev/null || true
+
+    # Deterministic toolchain stamp chain (runs AFTER the generic refresh,
+    # whose arbitrary traversal order can leave a prerequisite newer than its
+    # dependent and trigger configure/rebuild). With a complete restored
+    # toolchain (TC_OK=1) make must never re-enter gcc Host/Prepare (the
+    # cached source tree is already patched -> non-idempotent), so recreate
+    # any missing stamp and enforce:
+    #   aged source/dl (2020-01-01) < .prepared < .configured < .built
+    #   < staging_dir/toolchain-*/stamp/* (installed)
+    if [ "$TC_OK" -eq 1 ]; then
+      TC_T0="2020-01-02 00:00:00 UTC"
+      TC_T1="2020-01-02 00:00:10 UTC"
+      TC_T2="2020-01-02 00:00:20 UTC"
+      TC_T3="2020-01-02 00:00:30 UTC"
+      for bd in "$ROOT"/build_dir/toolchain-*; do
+        [ -d "$bd" ] || continue
+        for gd in "$bd"/gcc-*-initial "$bd"/gcc-*-final; do
+          [ -d "$gd" ] || continue
+          rm -f "$gd/.prepared_check" "$gd/.configured_check" "$gd/.built_check"
+          for st in .prepared .configured .built; do
+            [ -f "$gd/$st" ] || { echo "  restored missing toolchain stamp: $gd/$st"; : > "$gd/$st"; }
+          done
+          touch -d "$TC_T0" "$gd/.prepared"
+          touch -d "$TC_T1" "$gd/.configured"
+          touch -d "$TC_T2" "$gd/.built"
+        done
+        find "$bd" -maxdepth 2 -type f -name '.*' ! -path "$bd/gcc-*" \
+             -exec touch -d "$TC_T2" {} + 2>/dev/null || true
+      done
+      for sd in "$ROOT"/staging_dir/toolchain-*; do
+        [ -d "$sd" ] || continue
+        for st in "$sd"/stamp/.*; do
+          [ -f "$st" ] && touch -d "$TC_T3" "$st"
+        done
+      done
+    fi
 
     mkdir -p "$ROOT/tmp" "$ROOT/.ccache"
     echo 1 > "$ROOT/tmp/.build"

@@ -239,23 +239,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # TEMP-DIAG: 热缓存命中时打印工具链 stamp 与 make 干跑，定位 openwrt 分支
-      # 恢复缓存后仍重跑 gcc/initial prepare（补丁冲突）的原因；定位后移除。
-      - name: Warm cache diagnostics (toolchain stamps)
-        if: ${{ !inputs.test_only && steps.restore_build_cache.outputs.cache-hit == 'true' }}
-        run: |
-          set -u
-          echo "== build_dir toolchain entries =="
-          ls -la "$BUILD_ROOT/build_dir" | grep toolchain || true
-          for d in "$BUILD_ROOT"/build_dir/toolchain-*; do
-            echo "--- $d"
-            ls -la "$d" | head -40
-          done
-          echo "== gcc stamp files =="
-          ls -la "$BUILD_ROOT"/build_dir/toolchain-*/gcc-*-initial/.[!.]* 2>/dev/null | head -60 || true
-          echo "== make dry-run (toolchain/compile) =="
-          ( cd "$BUILD_ROOT" && timeout 120 make -n toolchain/compile 2>&1 | grep -E '^make|Entering directory|prepared|configured|built|installed|touch|gcc|patch' | head -100 ) || true
-
       - name: Build toolchain (cacheable)
         id: toolchain
         if: ${{ !inputs.test_only }}

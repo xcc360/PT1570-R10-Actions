@@ -175,18 +175,54 @@ fi
 
 echo "STEP: toolchain cache fingerprint guard self-test"
 tmp=$(mktemp -d)
-mkdir -p "$tmp/build_dir/toolchain-gcc-musl" "$tmp/staging_dir/toolchain-gcc-musl/bin" \
-         "$tmp/staging_dir/toolchain-gcc-musl/a64/include" "$tmp/build_dir/stamp" "$tmp/toolchain/gcc"
-touch "$tmp/staging_dir/toolchain-gcc-musl/a64/include/stdio.h"
-: > "$tmp/staging_dir/toolchain-gcc-musl/bin/a64-gcc"
+# Normalize to forward slashes so `find`/`touch` work in Git Bash on Windows too.
+tmp="$(cd "$tmp" && { pwd -W 2>/dev/null || pwd; })"
+seed_tc() {
+  rm -rf "$tmp/build_dir" "$tmp/staging_dir" "$tmp/dl" "$tmp/.config"
+  mkdir -p "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial" \
+           "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-final" \
+           "$tmp/staging_dir/toolchain-gcc-musl/bin" \
+           "$tmp/staging_dir/toolchain-gcc-musl/a64/include" \
+           "$tmp/staging_dir/toolchain-gcc-musl/stamp" \
+           "$tmp/build_dir/stamp" "$tmp/toolchain/gcc" "$tmp/dl"
+  touch "$tmp/staging_dir/toolchain-gcc-musl/a64/include/stdio.h"
+  : > "$tmp/staging_dir/toolchain-gcc-musl/bin/a64-gcc"
+  printf 'x' > "$tmp/dl/gcc-15.3.0.tar.xz"
+  printf 'CONFIG_GCC_VERSION="15.3.0"\n' > "$tmp/.config"
+  for v in initial final; do
+    for s in .prepared .configured .built; do
+      : > "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-$v/$s"
+    done
+  done
+  : > "$tmp/staging_dir/toolchain-gcc-musl/stamp/.gcc_initial_installed"
+  : > "$tmp/staging_dir/toolchain-gcc-musl/stamp/.gcc_final_installed"
+}
+seed_tc
 printf 'v1\n' > "$tmp/toolchain/gcc/common.mk"
 if BUILD_CACHE_HIT=true VARIANT_NAME=lint-xx bash scripts/wb-cache.sh prepare "$tmp" >/dev/null 2>&1 \
    && [ -f "$tmp/build_dir/stamp/.wb-toolchain-fp" ] \
-   && ls -d "$tmp"/staging_dir/toolchain-* >/dev/null 2>&1; then
-  ok "prepare writes fingerprint marker and adopts exact-hit legacy toolchain"
+   && [ -d "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial" ] \
+   && [ "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial/.configured" -nt "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial/.prepared" ] \
+   && [ "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial/.built" -nt "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial/.configured" ] \
+   && [ "$tmp/staging_dir/toolchain-gcc-musl/stamp/.gcc_initial_installed" -nt "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial/.built" ] \
+   && [ "$tmp/dl/gcc-15.3.0.tar.xz" -ot "$tmp/build_dir/toolchain-gcc-musl/gcc-15.3.0-initial/.prepared" ]; then
+  ok "prepare writes marker, adopts exact-hit legacy toolchain, orders gcc stamps after dl"
 else
-  err "prepare fingerprint marker / legacy exact-hit adoption failed"
+  err "prepare fingerprint marker / legacy exact-hit adoption / stamp ordering failed"
 fi
+rm -f "$tmp/dl/gcc-15.3.0.tar.xz"
+if BUILD_CACHE_HIT=true VARIANT_NAME=lint-xx bash scripts/wb-cache.sh prepare "$tmp" >/dev/null 2>&1; then
+  if ls -d "$tmp"/staging_dir/toolchain-* >/dev/null 2>&1; then
+    err "prepare kept cached toolchain although gcc tarball is missing from dl/"
+  else
+    ok "prepare drops cached toolchain when gcc source tarball is missing from dl/"
+  fi
+else
+  err "prepare failed during missing gcc tarball test"
+fi
+seed_tc
+mkdir -p "$tmp/build_dir/stamp"
+printf '000000000000\n' > "$tmp/build_dir/stamp/.wb-toolchain-fp"
 printf 'v2\n' > "$tmp/toolchain/gcc/common.mk"
 if BUILD_CACHE_HIT=true VARIANT_NAME=lint-xx bash scripts/wb-cache.sh prepare "$tmp" >/dev/null 2>&1; then
   if ls -d "$tmp"/staging_dir/toolchain-* >/dev/null 2>&1; then
